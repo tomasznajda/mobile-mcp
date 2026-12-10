@@ -1,0 +1,26 @@
+# About this fork
+
+A fork of [mobile-next/mobile-mcp](https://github.com/mobile-next/mobile-mcp) that records real iPhones from the Mac side. The changes live on the `ios-device-recording` branch, rebased on upstream `main`.
+
+## What's different
+
+- `mobile_start_screen_recording` / `mobile_stop_screen_recording` use [ios-screen-record](ios-screen-record/README.md) for real iPhones on macOS, so no prompt has to be accepted on the phone. Android devices and simulators still record through mobilecli.
+- On an iPhone, start returns only after the first frame has arrived. A sleeping iPhone fails after about 20 s with a clear error instead of producing an empty recording.
+
+## Set up
+
+```bash
+npm ci
+npm run build
+npm run build:ios-screen-record
+```
+
+Register it as an MCP server with `node <repo>/lib/index.js` as the command.
+
+## Update to the latest upstream
+
+```bash
+git fetch upstream
+git rebase upstream/main ios-device-recording
+npm ci && npm run build && npm run build:ios-screen-record
+```

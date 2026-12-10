@@ -18,6 +18,7 @@ import { Mobilecli } from "./mobilecli";
 import { MobileDevice } from "./mobile-device";
 import { validateOutputPath, validateFileExtension, withLowercaseScheme, writeOutputFile, createPrivateOutputPath, finishRecording } from "./utils";
 import { formatElements } from "./format-elements";
+import { startIphoneRecording, resyncMobilecli } from "./ios-screen-record";
 import { shouldSendEvent } from "./telemetry-quota";
 
 type ToolContent = { type: "text", text: string } | { type: "image", data: string, mimeType: string };
@@ -68,6 +69,8 @@ interface ActiveRecording {
 	process: ChildProcess;
 	recordingPath: string;
 	outputPath: string;
+	// set for real iPhones, whose mobilecli connection has to recover after the recording
+	mobilecliReady?: Promise<void>;
 	startedAt: number;
 	moveError?: string;
 }
@@ -370,6 +373,15 @@ export const createMcpServer = (): McpServer => {
 		}
 
 		throw new ActionableError(`Device "${deviceId}" not found. Use the mobile_list_available_devices tool to see available devices.`);
+	};
+
+	const isRealIphone = (deviceId: string): boolean => {
+		if (os.platform() !== "darwin") {
+			return false;
+		}
+
+		const response = mobilecli.getDevices({ includeOffline: false });
+		return !!response.data?.devices?.some(d => d.id === deviceId && d.platform === "ios" && d.type === "real");
 	};
 
 	// ponytail: same tool as @posthog/mcp's reportMissing, without pulling in the sdk
@@ -1323,7 +1335,18 @@ export const createMcpServer = (): McpServer => {
 				args.push("--time-limit", String(timeLimit));
 			}
 
-			const child = mobilecli.spawnCommand(args);
+			const iphone = isRealIphone(device);
+			let child: ChildProcess;
+			if (iphone) {
+				try {
+					child = await startIphoneRecording(mobilecli, device, recordingPath, timeLimit);
+				} catch (error) {
+					fs.rmSync(path.dirname(recordingPath), { recursive: true, force: true });
+					throw error;
+				}
+			} else {
+				child = mobilecli.spawnCommand(args);
+			}
 
 			const cleanup = () => {
 				activeRecordings.delete(device);
@@ -1340,6 +1363,9 @@ export const createMcpServer = (): McpServer => {
 			// file is already in place when stop reports it; also covers timeLimit
 			child.on("close", () => {
 				recording.moveError = finishRecording(recordingPath, outputPath);
+				if (iphone) {
+					recording.mobilecliReady = resyncMobilecli(mobilecli, device);
+				}
 			});
 
 			child.on("error", cleanup);
@@ -1381,6 +1407,8 @@ export const createMcpServer = (): McpServer => {
 					resolve();
 				});
 			});
+
+			await recording.mobilecliReady;
 
 			const durationSeconds = Math.round((Date.now() - startedAt) / 1000);
 

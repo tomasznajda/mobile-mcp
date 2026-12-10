@@ -13,6 +13,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "build": "tsc",
+    "build:ios-screen-record": "swift build -c release --package-path ios-screen-record",
     "start": "node lib/index.js",
     "lint": "eslint .",
     "fixlint": "eslint . --fix",

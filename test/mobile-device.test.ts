@@ -93,6 +93,23 @@ test.describe("MobileDevice", () => {
 			expect(calls[0]).toEqual(["io", "swipe", "101,300,101,-100", "--device", "test-device"]);
 		});
 
+		test("swipe should keep a centered horizontal swipe inside a screen narrower than 400 points", async () => {
+			const device = new MobileDevice("test-device");
+			const calls: string[][] = [];
+			(device as any).mobilecli.executeCommand = function(args: string[]): string {
+				calls.push(args);
+				return args[0] === "device"
+					? JSON.stringify({ status: "ok", data: { device: { screenSize: { width: 390, height: 844, scale: 3 } } } })
+					: GESTURE_OK;
+			};
+
+			await device.swipe("right");
+			await device.swipe("up");
+
+			expect(calls[1]).toEqual(["io", "swipe", "78,422,312,422", "--device", "test-device"]);
+			expect(calls[3]).toEqual(["io", "swipe", "195,622,195,222", "--device", "test-device"]);
+		});
+
 		test("tapByRef should pass the element ref to mobilecli io tap", async () => {
 			const { device, calls } = createMockMobileDevice("");
 			await device.tapByRef("@e5");

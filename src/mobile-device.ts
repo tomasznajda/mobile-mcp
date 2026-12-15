@@ -1,6 +1,14 @@
 import { Mobilecli } from "./mobilecli";
 import { ActionableError, Button, FoldPosture, ForegroundApp, GesturePoint, InstalledApp, LaunchAppOptions, Orientation, Robot, ScreenElement, ScreenSize, ScreenshotOptions, SwipeDirection } from "./robot";
 
+const DEFAULT_SWIPE_DISTANCE = 400;
+const MAX_CENTERED_SWIPE_SHARE = 0.6;
+
+// a centered 400 px swipe on a screen narrower than 400 points (390 on an iPhone 14) starts at a negative x,
+// and mobilecli reads an argument like "-5,422,395,422" as an unknown flag
+const swipeDistanceFor = (dimension: number): number =>
+	dimension > 0 ? Math.min(DEFAULT_SWIPE_DISTANCE, Math.floor(dimension * MAX_CENTERED_SWIPE_SHARE)) : DEFAULT_SWIPE_DISTANCE;
+
 interface InstalledAppsResponse {
 	status: "ok",
 	data: Array<{
@@ -153,7 +161,8 @@ export class MobileDevice implements Robot {
 		const screenSize = await this.getScreenSize();
 		const centerX = Math.floor(screenSize.width / 2);
 		const centerY = Math.floor(screenSize.height / 2);
-		const distance = 400; // Default distance in pixels
+		const horizontalDistance = swipeDistanceFor(screenSize.width);
+		const verticalDistance = swipeDistanceFor(screenSize.height);
 
 		let startX = centerX;
 		let startY = centerY;
@@ -162,28 +171,28 @@ export class MobileDevice implements Robot {
 
 		switch (direction) {
 			case "up":
-				startY = centerY + distance / 2;
-				endY = centerY - distance / 2;
+				startY = centerY + verticalDistance / 2;
+				endY = centerY - verticalDistance / 2;
 				break;
 			case "down":
-				startY = centerY - distance / 2;
-				endY = centerY + distance / 2;
+				startY = centerY - verticalDistance / 2;
+				endY = centerY + verticalDistance / 2;
 				break;
 			case "left":
-				startX = centerX + distance / 2;
-				endX = centerX - distance / 2;
+				startX = centerX + horizontalDistance / 2;
+				endX = centerX - horizontalDistance / 2;
 				break;
 			case "right":
-				startX = centerX - distance / 2;
-				endX = centerX + distance / 2;
+				startX = centerX - horizontalDistance / 2;
+				endX = centerX + horizontalDistance / 2;
 				break;
 		}
 
-		this.runCommand(["io", "swipe", `${startX},${startY},${endX},${endY}`]);
+		this.runCommand(["io", "swipe", `${Math.round(startX)},${Math.round(startY)},${Math.round(endX)},${Math.round(endY)}`]);
 	}
 
 	public async swipeFromCoordinate(x: number, y: number, direction: SwipeDirection, distance?: number): Promise<void> {
-		const swipeDistance = distance || 400;
+		const swipeDistance = distance || DEFAULT_SWIPE_DISTANCE;
 		let endX = x;
 		let endY = y;
 

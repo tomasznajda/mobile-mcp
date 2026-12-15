@@ -1,6 +1,6 @@
 # About this fork
 
-A fork of [mobile-next/mobile-mcp](https://github.com/mobile-next/mobile-mcp) that records real iPhones from the Mac side. The changes live on the `ios-device-recording` branch, rebased on upstream `main`.
+A fork of [mobile-next/mobile-mcp](https://github.com/mobile-next/mobile-mcp) that records real iPhones from the Mac side. The changes live on `fork-main`, the default branch, rebased on upstream `main`. `main` stays an unchanged copy of upstream.
 
 ## What's different
 
@@ -22,6 +22,8 @@ Register it as an MCP server with `node <repo>/lib/index.js` as the command.
 
 ```bash
 git fetch upstream
-git rebase upstream/main ios-device-recording
+git push origin upstream/main:main
+git rebase upstream/main fork-main
+git push --force-with-lease origin fork-main
 npm ci && npm run build && npm run build:ios-screen-record
 ```

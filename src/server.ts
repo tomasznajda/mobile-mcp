@@ -19,6 +19,7 @@ import { MobileDevice } from "./mobile-device";
 import { validateOutputPath, validateFileExtension, withLowercaseScheme, writeOutputFile, createPrivateOutputPath, finishRecording } from "./utils";
 import { formatElements } from "./format-elements";
 import { startIphoneRecording, resyncMobilecli } from "./ios-screen-record";
+import { changeRecordingSpeed, DEFAULT_RECORDING_SPEED, MAX_RECORDING_SPEED, MIN_RECORDING_SPEED } from "./recording-speed";
 import { shouldSendEvent } from "./telemetry-quota";
 
 type ToolContent = { type: "text", text: string } | { type: "image", data: string, mimeType: string };
@@ -72,6 +73,10 @@ interface ActiveRecording {
 	// set for real iPhones, whose mobilecli connection has to recover after the recording
 	mobilecliReady?: Promise<void>;
 	startedAt: number;
+	speed: number;
+	// set once the recorder has exited: the speed change and the move to outputPath
+	finished?: Promise<void>;
+	speedError?: string;
 	moveError?: string;
 }
 
@@ -1311,9 +1316,10 @@ export const createMcpServer = (): McpServer => {
 			device: z.string().describe("The device identifier to use. Use mobile_list_available_devices to find which devices are available to you."),
 			output: z.string().optional().describe("The file path to save the recording to. Filename must end with .mp4. If not provided, a temporary path will be used."),
 			timeLimit: z.coerce.number().optional().describe("Maximum recording duration in seconds. The recording will stop automatically after this time."),
+			speed: z.coerce.number().min(MIN_RECORDING_SPEED).max(MAX_RECORDING_SPEED).optional().describe(`How fast the saved video plays compared to real time. Defaults to ${DEFAULT_RECORDING_SPEED}, so videos are shorter to watch. Use 1 for real time, or less than 1 for slow motion, e.g. to check an animation frame by frame.`),
 		},
 		{ readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-		async ({ device, output, timeLimit }) => {
+		async ({ device, output, timeLimit, speed = DEFAULT_RECORDING_SPEED }) => {
 			if (output) {
 				validateFileExtension(output, ALLOWED_RECORDING_EXTENSIONS, "start_screen_recording");
 				validateOutputPath(output);
@@ -1357,12 +1363,18 @@ export const createMcpServer = (): McpServer => {
 				recordingPath,
 				outputPath,
 				startedAt: Date.now(),
+				speed,
 			};
 
 			// registered before mobile_stop_screen_recording waits on "close", so the
 			// file is already in place when stop reports it; also covers timeLimit
 			child.on("close", () => {
-				recording.moveError = finishRecording(recordingPath, outputPath);
+				recording.finished = (async () => {
+					if (fs.existsSync(recordingPath)) {
+						recording.speedError = await changeRecordingSpeed(recordingPath, speed);
+					}
+					recording.moveError = finishRecording(recordingPath, outputPath);
+				})();
 				if (iphone) {
 					recording.mobilecliReady = resyncMobilecli(mobilecli, device);
 				}
@@ -1373,7 +1385,8 @@ export const createMcpServer = (): McpServer => {
 
 			activeRecordings.set(device, recording);
 
-			return `Screen recording started. Output will be saved to: ${outputPath}`;
+			const speedNote = speed === 1 ? "" : `, to play at ${speed}x speed`;
+			return `Screen recording started${speedNote}. Output will be saved to: ${outputPath}`;
 		}
 	);
 
@@ -1391,7 +1404,7 @@ export const createMcpServer = (): McpServer => {
 				throw new ActionableError(`No active recording found for device "${device}". Start a recording first with mobile_start_screen_recording.`);
 			}
 
-			const { process: child, recordingPath, outputPath, startedAt } = recording;
+			const { process: child, recordingPath, outputPath, startedAt, speed } = recording;
 			activeRecordings.delete(device);
 
 			child.kill("SIGINT");
@@ -1408,6 +1421,7 @@ export const createMcpServer = (): McpServer => {
 				});
 			});
 
+			await recording.finished;
 			await recording.mobilecliReady;
 
 			const durationSeconds = Math.round((Date.now() - startedAt) / 1000);
@@ -1424,7 +1438,16 @@ export const createMcpServer = (): McpServer => {
 			const stats = fs.statSync(outputPath);
 			const fileSizeMB = (stats.size / (1024 * 1024)).toFixed(2);
 
-			return `Recording stopped. File: ${outputPath} (${fileSizeMB} MB, ~${durationSeconds}s)`;
+			if (recording.speedError) {
+				return `Recording stopped. File: ${outputPath} (${fileSizeMB} MB, ~${durationSeconds}s). Saved at real time instead of ${speed}x because ${recording.speedError}.`;
+			}
+
+			if (speed === 1) {
+				return `Recording stopped. File: ${outputPath} (${fileSizeMB} MB, ~${durationSeconds}s)`;
+			}
+
+			const playedSeconds = Math.round(durationSeconds / speed);
+			return `Recording stopped. File: ${outputPath} (${fileSizeMB} MB, ~${durationSeconds}s recorded, plays at ${speed}x speed in ~${playedSeconds}s)`;
 		}
 	);
 
